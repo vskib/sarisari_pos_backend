@@ -6,9 +6,10 @@ import { makeAuth, makeLimiters } from './middleware.js';
 import { productRoutes } from './routes/products.js';
 import { salesRoutes } from './routes/sales.js';
 import { adminRoutes } from './routes/admin.js';
+import { shiftRoutes } from './routes/shifts.js';
 
 /** Builds the Express app. db and auth are injected so tests can use a local PostgREST and a fake token verifier. */
-export function createApp({ config, db, auth, logger = console }) {
+export function createApp({ config, db, auth, mailer = null, logger = console }) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);   // set TRUST_PROXY=1 behind a hosting proxy so rate limits see real IPs
@@ -27,8 +28,8 @@ export function createApp({ config, db, auth, logger = console }) {
   app.use('/api', limiters.general, limiters.failedAuth);
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
-  const ctx = { db, auth, mw, config, logger };
-  app.use('/api', productRoutes(ctx), salesRoutes(ctx), adminRoutes(ctx));
+  const ctx = { db, auth, mw, config, mailer, logger };
+  app.use('/api', productRoutes(ctx), salesRoutes(ctx), adminRoutes(ctx), shiftRoutes(ctx));
 
   app.use((req, res, next) => next(new AppError(404, 'NOT_FOUND', 'Not found.')));
   app.use(errorHandler(logger));

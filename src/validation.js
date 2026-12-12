@@ -199,5 +199,7 @@ export const backupParam = z.object({ table: z.enum([
   'credit_ledger', 'inventory_movements', 'business_expenses', 'cash_drawers', 'cash_movements', 'profiles',
 ]) });
 export const backupQuery = z.object({ after: z.union([id, ymd]).optional() });
+// Left out: started just now. A cashier who started without internet sends the time later.
+export const shiftStart = z.strictObject({ started_at: z.iso.datetime().optional() });
 export const pinBody = z.strictObject({ pin });
 export const pinSwitchBody = z.strictObject({ profile_id: id, pin });

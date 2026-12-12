@@ -1,11 +1,14 @@
 import 'dotenv/config';
 import { loadConfig } from './config.js';
 import { createSupabaseDeps } from './supabase.js';
+import { createMailer } from './mailer.js';
 import { createApp } from './app.js';
 
 const config = loadConfig();
 const { db, auth } = createSupabaseDeps(config);
-const app = createApp({ config, db, auth });
+const mailer = createMailer(config);
+if (!mailer) console.warn('SMTP_HOST is not set: owners will not be emailed when a cashier starts selling.');
+const app = createApp({ config, db, auth, mailer });
 
 const server = app.listen(config.port, () => {
   console.log(`API listening on port ${config.port} (${config.env}); allowed origins: ${config.corsOrigins.join(', ')}`);

@@ -8,6 +8,12 @@ const schema = z.object({
   CORS_ORIGINS: z.string().default(''),
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
   STORE_NAME: z.string().trim().min(1).max(80).default('Aking Tindahan'),
+  // Optional: emails the owner when a cashier starts selling.
+  SMTP_HOST: z.string().trim().default(''),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_USER: z.string().trim().default(''),
+  SMTP_PASS: z.string().trim().default(''),
+  MAIL_FROM: z.union([z.literal(''), z.email()]).default(''),
 });
 
 /** Validate environment variables once at startup and fail fast with a readable message. */
@@ -26,6 +32,7 @@ export function loadConfig(env = process.env) {
     const bad = origins.filter((o) => !o.startsWith('https://'));
     if (bad.length) throw new Error(`CORS_ORIGINS must use https in production: ${bad.join(', ')}`);
   }
+  if (e.SMTP_HOST && !(e.SMTP_USER && e.SMTP_PASS && e.MAIL_FROM)) throw new Error('SMTP_HOST also needs SMTP_USER, SMTP_PASS and MAIL_FROM.');
   return {
     env: e.NODE_ENV,
     port: e.PORT,
@@ -34,6 +41,7 @@ export function loadConfig(env = process.env) {
     corsOrigins: origins,
     trustProxy: e.TRUST_PROXY,
     storeName: e.STORE_NAME,
+    smtp: e.SMTP_HOST ? { host: e.SMTP_HOST, port: e.SMTP_PORT, user: e.SMTP_USER, pass: e.SMTP_PASS, from: e.MAIL_FROM } : null,
     rateLimits: {
       general:    { windowMs: 60_000,      limit: 300 },  // per IP
       failedAuth: { windowMs: 15 * 60_000, limit: 30 },   // per IP, only 401/403 responses count
