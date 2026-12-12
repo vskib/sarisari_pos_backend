@@ -4,6 +4,7 @@ import { fetchAll, fetchByIds } from '../bulk.js';
 import { addDays, dayStart, manilaToday } from '../cashDays.js';
 import { SALE_COST } from '../saleCost.js';
 import { checkOwnerPin, checkPin, hashPin } from '../pins.js';
+import { recordEvent, watchPin } from '../securityEvents.js';
 import { makeUnlock } from '../storeHours.js';
 import { validate, idParam, userCreate, userUpdate, pinBody, pinSwitchBody, backupParam, backupQuery } from '../validation.js';
 
@@ -122,7 +123,7 @@ export function adminRoutes({ db, auth, mw, config, logger, clock }) {
     const target = unwrap(await db.from('profiles').select('id, pin:staff_pins(profile_id)')
       .eq('id', profile_id).eq('role', 'cashier').eq('is_active', true).maybeSingle());
     if (!target?.pin) throw new AppError(404, 'NOT_FOUND', 'That cashier has no PIN yet. They can set one in My account.');
-    await checkPin(db, [target.id], pin);
+    await watchPin({ db, logger }, req.user, 'switch', () => checkPin(db, [target.id], pin));
     const email = await auth.getEmail(target.id);
     if (!email) throw new AppError(404, 'NOT_FOUND', 'Account not found.');
     res.json({ data: { token_hash: await auth.createLoginToken(email) } });
@@ -131,7 +132,8 @@ export function adminRoutes({ db, auth, mw, config, logger, clock }) {
   // After closing time: the owner types their PIN on the cashier's device to open that account for an hour.
   r.post('/staff/unlock', requireSignIn, mw.limiters.admin, validate({ body: pinBody }), async (req, res) => {
     if (req.user.role !== 'cashier') throw new AppError(403, 'FORBIDDEN', 'Only a cashier’s account needs this.');
-    await checkOwnerPin(db, req.valid.body.pin);
+    await watchPin({ db, logger }, req.user, 'after_hours', () => checkOwnerPin(db, req.valid.body.pin));
+    await recordEvent({ db, logger }, req.user, 'after_hours_opened', 'after_hours');
     res.json({ data: makeUnlock(config.serviceRoleKey, req.user.id, clock()) });
   });
 

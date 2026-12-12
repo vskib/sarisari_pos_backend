@@ -7,6 +7,7 @@ import { productRoutes } from './routes/products.js';
 import { salesRoutes } from './routes/sales.js';
 import { adminRoutes } from './routes/admin.js';
 import { shiftRoutes } from './routes/shifts.js';
+import { notificationRoutes } from './routes/notifications.js';
 
 /** Builds the Express app. db and auth are injected so tests can use a local PostgREST and a fake token verifier. */
 export function createApp({ config, db, auth, mailer = null, logger = console, clock = Date.now }) {
@@ -29,7 +30,7 @@ export function createApp({ config, db, auth, mailer = null, logger = console, c
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
   const ctx = { db, auth, mw, config, mailer, logger, clock };
-  app.use('/api', productRoutes(ctx), salesRoutes(ctx), adminRoutes(ctx), shiftRoutes(ctx));
+  app.use('/api', productRoutes(ctx), salesRoutes(ctx), adminRoutes(ctx), shiftRoutes(ctx), notificationRoutes(ctx));
 
   app.use((req, res, next) => next(new AppError(404, 'NOT_FOUND', 'Not found.')));
   app.use(errorHandler(logger));

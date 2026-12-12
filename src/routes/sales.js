@@ -4,6 +4,7 @@ import { fetchAll, fetchByIds } from '../bulk.js';
 import { addDays, dayStart, loadCashDay, loadCashDays, manilaDate, manilaToday } from '../cashDays.js';
 import { paged } from '../paging.js';
 import { checkOwnerPin } from '../pins.js';
+import { watchPin } from '../securityEvents.js';
 import { SALE_COST } from '../saleCost.js';
 import {
   validate, idParam, keyParam, checkoutBody, salesQuery, rangeQuery, periodSalesQuery, expenseCreate,
@@ -277,7 +278,7 @@ export function salesRoutes({ db, mw, config, logger }) {
       const own = unwrap(await db.from('sales').select('id').eq('id', id).eq('cashier_id', req.user.id).maybeSingle());
       if (!own) throw new AppError(404, 'NOT_FOUND', 'Sale not found.');
       if (!b.owner_pin) throw new AppError(422, 'OWNER_PIN_REQUIRED', 'Ask the owner to enter their PIN.');
-      approvedBy = await checkOwnerPin(db, b.owner_pin);
+      approvedBy = await watchPin({ db, logger }, req.user, 'void', () => checkOwnerPin(db, b.owner_pin));
     }
     const data = unwrap(await db.rpc('void_sale', {
       p_actor: req.user.id, p_approved_by: approvedBy, p_sale_id: id,
