@@ -62,6 +62,9 @@ export const productListQuery = z.object({
   category: z.string().trim().max(50).optional(),
 });
 export const barcodeLookupQuery = z.object({ barcode: z.string().trim().min(1).max(64) });
+export const nameLookupQuery = z.object({
+  name, sale_mode: saleMode.default('individual'), pack_size: z.coerce.number().int().min(2).max(9999).optional(), except: id.optional(),
+});
 export const movementsQuery = z.object({ ...pageQuery, productId: id.optional() });
 export const salesQuery = z.object({ ...pageQuery, from: ymd.optional(), to: ymd.optional() });
 export const rangeQuery = z.object({ from: ymd, to: ymd });

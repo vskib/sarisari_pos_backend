@@ -209,3 +209,65 @@ describe('stock adjustments and low-stock', () => {
     assert.equal((await a.as(owner).post(`/api/products/${uuid()}/stock-adjustments`).send({ delta: 1, reason: 'new_delivery' })).status, 404);
   });
 });
+
+describe('products with the same name', () => {
+  const bundle = { sale_mode: 'bundle', pack_size: 6, pack_price_centavos: 1500 };
+  const lookup = (query) => a.as(owner).get('/api/products/by-name?' + new URLSearchParams(query));
+  const edit = (p, body) => a.as(owner).put(`/api/products/${p.id}`).send({ name: p.name, barcode: null, price_centavos: 1500, low_stock_threshold: 5, ...body });
+
+  it('refuses the same name however it is written, and saves nothing', async () => {
+    assert.equal((await create({ name: `${tag} Coke 290ml` })).status, 201);
+    for (const name of [`${tag} Coke 290ml`, `${tag.toLowerCase()}  COKE 290 ML `, `${tag} Coke-290ml`]) {
+      const r = await create({ name });
+      assert.equal(r.status, 409, name);
+      assert.equal(r.body.error.code, 'DUPLICATE_NAME');
+      assert.match(r.body.error.message, /You already have/);
+    }
+    assert.equal((await a.as(owner).get(`/api/products?search=${tag} Coke`)).body.total, 1);
+  });
+
+  it('allows a different size, and the same item as a bundle, but not the same bundle twice', async () => {
+    for (const name of [`${tag} Coke 1.5L`, `${tag} Coke 15L`, `${tag} Coke`]) assert.equal((await create({ name })).status, 201, name);
+    assert.equal((await create({ name: `${tag} Coke`, ...bundle })).status, 201);
+    assert.equal((await create({ name: `${tag} Coke`, ...bundle, pack_size: 12 })).status, 201);
+    assert.equal((await create({ name: `${tag} Coke`, ...bundle })).status, 409);
+  });
+
+  it('checks a changed name, but still lets a product keep its own', async () => {
+    const p = (await create({ name: `${tag} Royal` })).body.data;
+    assert.equal((await edit(p, { price_centavos: 1600 })).status, 200);
+    assert.equal((await edit(p, { name: `${tag} ROYAL` })).status, 200);
+    assert.equal((await edit(p, { name: `${tag} coke` })).body.error.code, 'DUPLICATE_NAME');
+  });
+
+  it('lets products that already shared a name be edited', async () => {
+    const p = (await create({ name: `${tag} Twin` })).body.data;
+    const other = (await create({ name: `${tag} Twin 2` })).body.data;
+    await infra.sup.query('update public.products set name = $1 where id = $2', [`${tag} Twin`, other.id]);
+    assert.equal((await edit(p, { price_centavos: 1700 })).status, 200);
+  });
+
+  it('points to an archived product, and does not restore a second one', async () => {
+    const old = (await create({ name: `${tag} Sprite` })).body.data;
+    await a.as(owner).post(`/api/products/${old.id}/archive`);
+    const r = await create({ name: `${tag} sprite` });
+    assert.equal(r.status, 409);
+    assert.match(r.body.error.message, /archived products. Restore it/);
+    const next = (await create({ name: `${tag} Sprite new` })).body.data;
+    await infra.sup.query('update public.products set name = $1 where id = $2', [`${tag} Sprite`, next.id]);
+    assert.equal((await a.as(owner).post(`/api/products/${old.id}/restore`)).body.error.code, 'DUPLICATE_NAME');
+    await a.as(owner).post(`/api/products/${next.id}/archive`);
+    assert.equal((await a.as(owner).post(`/api/products/${old.id}/restore`)).status, 200);
+  });
+
+  it('tells the form while the name is typed, for the owner only', async () => {
+    const p = (await create({ name: `${tag} Mountain Dew` })).body.data;
+    const found = await lookup({ name: `${tag} mountain-dew` });
+    assert.equal(found.body.data.id, p.id);
+    assert.match(found.body.data.message, /You already have/);
+    assert.equal((await lookup({ name: `${tag} mountain-dew`, except: p.id })).body.data, null);
+    assert.equal((await lookup({ name: `${tag} mountain-dew`, sale_mode: 'bundle', pack_size: 6 })).body.data, null);
+    assert.equal((await lookup({ name: '' })).status, 400);
+    assert.equal((await a.as(cashier).get('/api/products/by-name?name=x')).status, 403);
+  });
+});

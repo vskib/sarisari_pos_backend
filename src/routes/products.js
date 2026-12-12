@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { AppError, unwrap } from '../errors.js';
+import { fetchAll } from '../bulk.js';
 import { paged } from '../paging.js';
+import { sameNameMessage, sameProduct } from '../productNames.js';
 import {
-  validate, idParam, productListQuery, barcodeLookupQuery, movementsQuery, productCreate, productUpdate, stockAdjustment, categoryCreate,
+  validate, idParam, productListQuery, barcodeLookupQuery, nameLookupQuery, movementsQuery, productCreate, productUpdate, stockAdjustment, categoryCreate,
 } from '../validation.js';
 
 const manilaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
@@ -22,6 +24,17 @@ export function productRoutes({ db, mw }) {
       .in('product_id', rows.map((p) => p.id)));
     const map = new Map(costs.map((c) => [c.product_id, c.cost_centavos]));
     return rows.map((p) => ({ ...p, cost_centavos: map.get(p.id) ?? null }));
+  }
+
+  /** Another product, archived ones too, with the same name and the same way of selling. Active ones come first. */
+  async function findSameProduct(wanted, exceptId) {
+    const rows = await fetchAll(() => db.from('products').select('id, name, sale_mode, pack_size, is_active').order('id'));
+    const same = rows.filter((row) => row.id !== exceptId && sameProduct(row, wanted));
+    return same.find((row) => row.is_active) ?? same[0] ?? null;
+  }
+  async function refuseSameProduct(wanted, exceptId) {
+    const same = await findSameProduct(wanted, exceptId);
+    if (same) throw new AppError(409, 'DUPLICATE_NAME', sameNameMessage(same));
   }
 
   r.get('/product-categories', requireAuth, async (req, res) => {
@@ -73,6 +86,12 @@ export function productRoutes({ db, mw }) {
     res.json({ data: req.user.role === 'owner' ? (await withCosts([row]))[0] : row });
   });
 
+  // Lets the form say so while the name is being typed. data is null when the name is free.
+  r.get('/products/by-name', requireAuth, requireOwner, validate({ query: nameLookupQuery }), async (req, res) => {
+    const same = await findSameProduct(req.valid.query, req.valid.query.except);
+    res.json({ data: same && { id: same.id, name: same.name, is_active: same.is_active, message: sameNameMessage(same) } });
+  });
+
   r.get('/products/:id', requireAuth, validate({ params: idParam }), async (req, res) => {
     const owner = req.user.role === 'owner';
     let q = db.from('products').select(PRODUCT_COLS).eq('id', req.valid.params.id);
@@ -84,6 +103,7 @@ export function productRoutes({ db, mw }) {
 
   r.post('/products', requireAuth, requireOwner, validate({ body: productCreate }), async (req, res) => {
     const b = req.valid.body;
+    await refuseSameProduct(b);
     const out = unwrap(await db.rpc('create_product', {
       p_actor: req.user.id, p_name: b.name, p_barcode: b.barcode ?? null, p_price_centavos: b.price_centavos,
       p_cost_centavos: b.cost_centavos, p_initial_stock: b.initial_stock, p_low_stock_threshold: b.low_stock_threshold,
@@ -103,6 +123,10 @@ export function productRoutes({ db, mw }) {
   r.put('/products/:id', requireAuth, requireOwner, validate({ params: idParam, body: productUpdate }), async (req, res) => {
     const b = req.valid.body;
     const { id } = req.valid.params;
+    // Products that already shared a name before this check can still be edited: only a change is checked.
+    const before = unwrap(await db.from('products').select('name, sale_mode, pack_size').eq('id', id).maybeSingle());
+    const after = { name: b.name, sale_mode: b.sale_mode ?? before?.sale_mode, pack_size: b.sale_mode ? b.pack_size : before?.pack_size };
+    if (before && !sameProduct(before, after)) await refuseSameProduct(after, id);
     unwrap(await db.rpc('update_product', {
       p_actor: req.user.id, p_product_id: id, p_name: b.name, p_barcode: b.barcode, p_price_centavos: b.price_centavos,
       p_cost_centavos: b.cost_centavos ?? null, p_low_stock_threshold: b.low_stock_threshold, p_is_active: null,
@@ -129,6 +153,12 @@ export function productRoutes({ db, mw }) {
 
   for (const [path, active] of [['archive', false], ['restore', true]]) {
     r.post(`/products/:id/${path}`, requireAuth, requireOwner, validate({ params: idParam }), async (req, res) => {
+      if (active) {
+        const { id } = req.valid.params;
+        const product = unwrap(await db.from('products').select('name, sale_mode, pack_size, is_active').eq('id', id).maybeSingle());
+        const same = product && !product.is_active && await findSameProduct(product, id);
+        if (same?.is_active) throw new AppError(409, 'DUPLICATE_NAME', sameNameMessage(same));
+      }
       const out = unwrap(await db.rpc('set_product_active', {
         p_actor: req.user.id, p_product_id: req.valid.params.id, p_is_active: active }));
       res.json({ data: out });
