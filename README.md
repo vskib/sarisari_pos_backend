@@ -24,3 +24,7 @@ When a cashier starts selling, the backend emails every active owner at the addr
 | `MAIL_FROM` | Sender address, already verified with the email service. |
 
 A failed email is logged as `[shift] email failed` and never stops the cashier from selling.
+
+## Cashier hours
+
+`CASHIER_HOURS` is when cashier accounts work, in hours of the Philippine day. The default `5-24` is 5:00 AM to midnight; `0-24` turns this off. Cashiers get 15 more minutes to finish the last customer. After that the owner can open a cashier's account for one hour by typing the owner PIN on the cashier's device. Sales made without internet are still accepted at any time. The owner's own account always works.

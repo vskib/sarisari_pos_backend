@@ -3,7 +3,8 @@ import { AppError, unwrap } from '../errors.js';
 import { fetchAll, fetchByIds } from '../bulk.js';
 import { addDays, dayStart, manilaToday } from '../cashDays.js';
 import { SALE_COST } from '../saleCost.js';
-import { checkPin, hashPin } from '../pins.js';
+import { checkOwnerPin, checkPin, hashPin } from '../pins.js';
+import { makeUnlock } from '../storeHours.js';
 import { validate, idParam, userCreate, userUpdate, pinBody, pinSwitchBody, backupParam, backupQuery } from '../validation.js';
 
 
@@ -16,13 +17,13 @@ export const BACKUP_TABLES = {   // name: [unique column used to continue, colum
   profiles: ['id', 'id, full_name, role, is_active, created_at'],
 };
 
-export function adminRoutes({ db, auth, mw, config, logger }) {
+export function adminRoutes({ db, auth, mw, config, logger, clock }) {
   const r = Router();
-  const { requireAuth, requireOwner } = mw;
+  const { requireAuth, requireSignIn, requireOwner } = mw;
 
-  r.get('/me', requireAuth, (req, res) => {
+  r.get('/me', requireSignIn, (req, res) => {
     const { id, full_name, role } = req.user;
-    res.json({ data: { id, full_name, role, store_name: config.storeName } });
+    res.json({ data: { id, full_name, role, store_name: config.storeName, cashier_hours: config.cashierHours }, now: new Date(clock()).toISOString() });
   });
 
   r.get('/dashboard', requireAuth, requireOwner, async (req, res) => {
@@ -125,6 +126,13 @@ export function adminRoutes({ db, auth, mw, config, logger }) {
     const email = await auth.getEmail(target.id);
     if (!email) throw new AppError(404, 'NOT_FOUND', 'Account not found.');
     res.json({ data: { token_hash: await auth.createLoginToken(email) } });
+  });
+
+  // After closing time: the owner types their PIN on the cashier's device to open that account for an hour.
+  r.post('/staff/unlock', requireSignIn, mw.limiters.admin, validate({ body: pinBody }), async (req, res) => {
+    if (req.user.role !== 'cashier') throw new AppError(403, 'FORBIDDEN', 'Only a cashier’s account needs this.');
+    await checkOwnerPin(db, req.valid.body.pin);
+    res.json({ data: makeUnlock(config.serviceRoleKey, req.user.id, clock()) });
   });
 
   // ---- Backup: one table at a time, in parts. PINs, emails and passwords are never included. ----

@@ -3,7 +3,7 @@ import { AppError, fromDbError, unwrap } from '../errors.js';
 import { fetchAll, fetchByIds } from '../bulk.js';
 import { addDays, dayStart, loadCashDay, loadCashDays, manilaDate, manilaToday } from '../cashDays.js';
 import { paged } from '../paging.js';
-import { checkPin } from '../pins.js';
+import { checkOwnerPin } from '../pins.js';
 import { SALE_COST } from '../saleCost.js';
 import {
   validate, idParam, keyParam, checkoutBody, salesQuery, rangeQuery, periodSalesQuery, expenseCreate,
@@ -21,7 +21,7 @@ const periodStart = (ymd, period) => {
 
 export function salesRoutes({ db, mw, config, logger }) {
   const r = Router();
-  const { requireAuth, requireOwner } = mw;
+  const { requireAuth, requireSignIn, requireOwner } = mw;
   const withStore = (receipt) => ({ ...receipt, store_name: config.storeName });
 
   // ---- Checkout: prices are still resolved by the database; payment type and customer are explicit. ----
@@ -49,7 +49,8 @@ export function salesRoutes({ db, mw, config, logger }) {
   });
 
   // A sale made without internet, sent when the connection is back. Safe to send again with the same key.
-  r.post('/checkout/offline', requireAuth, validate({ body: offlineSaleBody }), async (req, res) => {
+  // Also while the store is closed: these sales already happened.
+  r.post('/checkout/offline', requireSignIn, validate({ body: offlineSaleBody }), async (req, res) => {
     const b = req.valid.body;
     const data = unwrap(await db.rpc('record_offline_sale', {
       p_cashier_id: req.user.id, p_idempotency_key: b.idempotency_key, p_items: b.items,
@@ -276,10 +277,7 @@ export function salesRoutes({ db, mw, config, logger }) {
       const own = unwrap(await db.from('sales').select('id').eq('id', id).eq('cashier_id', req.user.id).maybeSingle());
       if (!own) throw new AppError(404, 'NOT_FOUND', 'Sale not found.');
       if (!b.owner_pin) throw new AppError(422, 'OWNER_PIN_REQUIRED', 'Ask the owner to enter their PIN.');
-      const owners = unwrap(await db.from('profiles').select('id, pin:staff_pins(profile_id)').eq('role', 'owner').eq('is_active', true))
-        .filter((owner) => owner.pin);
-      if (!owners.length) throw new AppError(422, 'OWNER_PIN_NOT_SET', 'The owner has not set a PIN yet. They can set one in My account.');
-      approvedBy = await checkPin(db, owners.map((owner) => owner.id), b.owner_pin);
+      approvedBy = await checkOwnerPin(db, b.owner_pin);
     }
     const data = unwrap(await db.rpc('void_sale', {
       p_actor: req.user.id, p_approved_by: approvedBy, p_sale_id: id,

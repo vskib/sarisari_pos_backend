@@ -51,10 +51,10 @@ export async function startInfra() {
   return { db, sup, async stop() { proc.kill(); await sup.end(); } };
 }
 
-export function makeApp(infra, { rateLimits, wrapDb, authOverrides, mailer, env = {} } = {}) {
+export function makeApp(infra, { rateLimits, wrapDb, authOverrides, mailer, clock, env = {} } = {}) {
   const config = loadConfig({
     NODE_ENV: 'test', SUPABASE_URL: 'http://127.0.0.1:1', SUPABASE_SERVICE_ROLE_KEY: 'x'.repeat(40),
-    CORS_ORIGINS: 'https://store.example', STORE_NAME: 'Test Tindahan', ...env,
+    CORS_ORIGINS: 'https://store.example', STORE_NAME: 'Test Tindahan', CASHIER_HOURS: '0-24', ...env,
   });
   const huge = { windowMs: 60_000, limit: 1_000_000 };
   config.rateLimits = { general: huge, failedAuth: huge, checkout: huge, admin: huge, ...rateLimits };
@@ -77,7 +77,7 @@ export function makeApp(infra, { rateLimits, wrapDb, authOverrides, mailer, env 
   const logs = [];
   const logger = { error: (...a) => logs.push(a.map(String).join(' ')) };
   const db = wrapDb ? wrapDb(infra.db) : infra.db;
-  const app = createApp({ config, db, auth, mailer, logger });
+  const app = createApp({ config, db, auth, mailer, logger, clock });
   const request = supertest(app);
   /** A caller logged in as the given user id (the fake verifier accepts "test-<id>"). */
   const as = (userId) => {

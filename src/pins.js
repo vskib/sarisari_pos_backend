@@ -13,6 +13,14 @@ async function matches(pin, stored) {
   return timingSafeEqual(await derive(pin, salt, 32), hash);
 }
 
+/** Checks a PIN typed by the owner on a cashier's device. Returns which owner it was. */
+export async function checkOwnerPin(db, pin) {
+  const owners = unwrap(await db.from('profiles').select('id, pin:staff_pins(profile_id)').eq('role', 'owner').eq('is_active', true))
+    .filter((owner) => owner.pin);
+  if (!owners.length) throw new AppError(422, 'OWNER_PIN_NOT_SET', 'The owner has not set a PIN yet. They can set one in My account.');
+  return checkPin(db, owners.map((owner) => owner.id), pin);
+}
+
 /** Returns the first of these staff whose PIN this is. Five wrong tries lock a PIN for 15 minutes (in the database). */
 export async function checkPin(db, profileIds, pin) {
   let locked = 0;

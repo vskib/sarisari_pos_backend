@@ -1,5 +1,6 @@
 import { rateLimit } from 'express-rate-limit';
 import { AppError, unwrap } from './errors.js';
+import { isStoreOpen, unlockValid } from './storeHours.js';
 
 const limited = { error: { code: 'RATE_LIMITED', message: 'Too many tries in a short time. Wait a minute, then try again.' } };
 
@@ -17,8 +18,8 @@ export function makeLimiters(cfg) {
   };
 }
 
-export function makeAuth({ auth, db }) {
-  const requireAuth = async (req, res, next) => {
+export function makeAuth({ auth, db, config, clock }) {
+  async function identify(req) {
     const m = /^Bearer ([A-Za-z0-9._-]+)$/.exec(
   req.get('authorization') ?? '');
     if (!m || m[1].length > 4096) throw new AppError(401, 'UNAUTHENTICATED', 'Please sign in.');
@@ -36,11 +37,22 @@ export function makeAuth({ auth, db }) {
     if (!profile) throw new AppError(403, 'NO_PROFILE', 'This account does not belong to this store. Ask the store owner to add you.');
     if (!profile.is_active) throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account is turned off. Ask the store owner to turn it on.');
     req.user = profile;
+  }
+  /** For the few things a cashier can do while the store is closed. */
+  const requireSignIn = async (req, res, next) => { await identify(req); next(); };
+  const requireAuth = async (req, res, next) => {
+    await identify(req);
+    const now = clock();
+    if (req.user.role === 'cashier' && !isStoreOpen(config.cashierHours, now)
+      && !unlockValid(config.serviceRoleKey, req.user.id, req.get('x-owner-unlock'), now)) {
+      // 423, not 403: the account is fine, so the person stays signed in.
+      throw new AppError(423, 'STORE_CLOSED', 'The store is closed. Ask the owner to open your account.', { now: new Date(now).toISOString() });
+    }
     next();
   };
   const requireOwner = (req, res, next) => {
     if (req.user?.role !== 'owner') throw new AppError(403, 'FORBIDDEN', 'Only the owner can do that.');
     next();
   };
-  return { requireAuth, requireOwner };
+  return { requireAuth, requireSignIn, requireOwner };
 }

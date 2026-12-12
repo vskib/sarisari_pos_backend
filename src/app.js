@@ -9,7 +9,7 @@ import { adminRoutes } from './routes/admin.js';
 import { shiftRoutes } from './routes/shifts.js';
 
 /** Builds the Express app. db and auth are injected so tests can use a local PostgREST and a fake token verifier. */
-export function createApp({ config, db, auth, mailer = null, logger = console }) {
+export function createApp({ config, db, auth, mailer = null, logger = console, clock = Date.now }) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);   // set TRUST_PROXY=1 behind a hosting proxy so rate limits see real IPs
@@ -18,17 +18,17 @@ export function createApp({ config, db, auth, mailer = null, logger = console })
   app.use(cors({
     origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin)),
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Authorization', 'Content-Type'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'X-Owner-Unlock'],
     maxAge: 600,
   }));
   app.use(express.json({ limit: '100kb' }));
 
   const limiters = makeLimiters(config.rateLimits);
-  const mw = { ...makeAuth({ auth, db }), limiters };
+  const mw = { ...makeAuth({ auth, db, config, clock }), limiters };
   app.use('/api', limiters.general, limiters.failedAuth);
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
-  const ctx = { db, auth, mw, config, mailer, logger };
+  const ctx = { db, auth, mw, config, mailer, logger, clock };
   app.use('/api', productRoutes(ctx), salesRoutes(ctx), adminRoutes(ctx), shiftRoutes(ctx));
 
   app.use((req, res, next) => next(new AppError(404, 'NOT_FOUND', 'Not found.')));

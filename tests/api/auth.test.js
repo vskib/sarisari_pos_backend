@@ -31,7 +31,7 @@ describe('authentication boundary (token verification)', () => {
   it('a valid session returns the profile; role comes from the database', async () => {
     const r = await a.as(owner).get('/api/me');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.data, { id: owner, full_name: 'Aling Nena', role: 'owner', store_name: 'Test Tindahan' });
+    assert.deepEqual(r.body.data, { id: owner, full_name: 'Aling Nena', role: 'owner', store_name: 'Test Tindahan', cashier_hours: { open: 0, close: 24 } });
     assert.equal((await a.as(cashier).get('/api/me')).body.data.role, 'cashier');
   });
 
