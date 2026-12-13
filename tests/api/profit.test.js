@@ -58,6 +58,12 @@ describe('cost recorded at the time of sale', () => {
     assert.deepEqual(await costsOf(custom), [null]);
   });
 
+  it('multiplies a custom item by its quantity, and counts it as 1 when no quantity is sent', async () => {
+    const sale = await sell([{ custom_name: 'Ice', custom_amount_centavos: 500, custom_qty: 3 }, { custom_name: 'Bawang', custom_amount_centavos: 250 }]);
+    const { rows } = await infra.sup.query('select qty, unit_price_centavos::int price, line_total_centavos::int total from public.sale_items where sale_id = $1 order by qty desc', [sale]);
+    assert.deepEqual(rows, [{ qty: 3, price: 500, total: 1500 }, { qty: 1, price: 250, total: 250 }]);
+  });
+
   it('keeps showing profit for known items when a sale has one without a cost', async () => {
     const p = await mkProduct(svc, owner, { price: 1000, cost: 600, stock: 100 });
     const before = (await report()).data[0]; const dashBefore = (await a.as(owner).get('/api/dashboard')).body.data;

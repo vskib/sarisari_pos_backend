@@ -140,7 +140,7 @@ export const checkoutBody = z.strictObject({
   idempotency_key: id,
   items: z.array(z.union([
     z.strictObject({ product_id: id, qty: int(1, 9999) }),
-    z.strictObject({ custom_name: name, custom_amount_centavos: int(1, 100_000_000) }),
+    z.strictObject({ custom_name: name, custom_amount_centavos: int(1, 100_000_000), custom_qty: int(1, 9999).optional() }),
   ])).min(1).max(100),
   cash_received_centavos: int(1, 100_000_000_000),
   payment_method: z.enum(['cash', 'ewallet', 'utang']).default('cash'),
