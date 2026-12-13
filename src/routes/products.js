@@ -3,6 +3,7 @@ import { AppError, unwrap } from '../errors.js';
 import { fetchAll, fetchByIds } from '../bulk.js';
 import { suggestOrder } from '../shoppingList.js';
 import { paged } from '../paging.js';
+import { checkPhoto } from '../photos.js';
 import { sameNameMessage, sameProduct } from '../productNames.js';
 import {
   validate, idParam, productListQuery, barcodeLookupQuery, nameLookupQuery, movementsQuery, productCreate, productUpdate, stockAdjustment, categoryBody,
@@ -16,7 +17,7 @@ const PRODUCT_COLS = 'id, name, barcode, category, image_path, price_centavos, s
 /** Keep only characters that are safe inside a PostgREST filter value (no commas, parens, quotes, wildcards). */
 export const cleanSearch = (s) => s.replace(/[^\p{L}\p{N} .\-'&/#]/gu, '').trim();
 
-export function productRoutes({ db, mw }) {
+export function productRoutes({ db, photos, mw }) {
   const r = Router();
   const { requireAuth, requireOwner } = mw;
 
@@ -115,6 +116,7 @@ export function productRoutes({ db, mw }) {
   r.post('/products', requireAuth, requireOwner, validate({ body: productCreate }), async (req, res) => {
     const b = req.valid.body;
     await refuseSameProduct(b);
+    if (b.image_path) await checkPhoto(photos, b.image_path);
     const out = unwrap(await db.rpc('create_product', {
       p_actor: req.user.id, p_name: b.name, p_barcode: b.barcode ?? null, p_price_centavos: b.price_centavos,
       p_cost_centavos: b.cost_centavos, p_initial_stock: b.initial_stock, p_low_stock_threshold: b.low_stock_threshold,
@@ -135,9 +137,10 @@ export function productRoutes({ db, mw }) {
     const b = req.valid.body;
     const { id } = req.valid.params;
     // Products that already shared a name before this check can still be edited: only a change is checked.
-    const before = unwrap(await db.from('products').select('name, sale_mode, pack_size').eq('id', id).maybeSingle());
+    const before = unwrap(await db.from('products').select('name, sale_mode, pack_size, image_path').eq('id', id).maybeSingle());
     const after = { name: b.name, sale_mode: b.sale_mode ?? before?.sale_mode, pack_size: b.sale_mode ? b.pack_size : before?.pack_size };
     if (before && !sameProduct(before, after)) await refuseSameProduct(after, id);
+    if (b.image_path && b.image_path !== before?.image_path) await checkPhoto(photos, b.image_path);
     unwrap(await db.rpc('update_product', {
       p_actor: req.user.id, p_product_id: id, p_name: b.name, p_barcode: b.barcode, p_price_centavos: b.price_centavos,
       p_cost_centavos: b.cost_centavos ?? null, p_low_stock_threshold: b.low_stock_threshold, p_is_active: null,

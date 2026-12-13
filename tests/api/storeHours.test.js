@@ -55,9 +55,9 @@ describe('when the store is closed', () => {
 
   it('refuses a wrong PIN, the cashier’s own PIN, and too many tries', async () => {
     now = at('12:00:00');
-    assert.equal((await a.as(cashier).put('/api/me/pin').send({ pin: '1111' })).status, 204);
+    assert.equal((await a.as(cashier).put('/api/me/pin').send({ pin: '1597' })).status, 204);
     now = at('02:00:00');
-    for (let i = 0; i < 5; i += 1) assert.equal((await unlock('1111')).body.error.code, 'WRONG_PIN');
+    for (let i = 0; i < 5; i += 1) assert.equal((await unlock('1597')).body.error.code, 'WRONG_PIN');
     assert.equal((await unlock()).body.error.code, 'PIN_LOCKED');
   });
 

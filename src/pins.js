@@ -21,7 +21,7 @@ export async function checkOwnerPin(db, pin) {
   return checkPin(db, owners.map((owner) => owner.id), pin);
 }
 
-/** Returns the first of these staff whose PIN this is. Five wrong tries lock a PIN for 15 minutes (in the database). */
+/** Returns the first of these staff whose PIN this is. Five wrong tries lock a PIN, longer each time (in the database). */
 export async function checkPin(db, profileIds, pin) {
   let locked = 0;
   for (const id of profileIds) {
@@ -33,6 +33,6 @@ export async function checkPin(db, profileIds, pin) {
     }
   }
   // 422, not 401: the person is still signed in, only the PIN was wrong.
-  if (locked === profileIds.length) throw new AppError(422, 'PIN_LOCKED', 'Too many wrong PINs. Try again in 15 minutes.');
+  if (locked === profileIds.length) throw new AppError(422, 'PIN_LOCKED', 'Too many wrong PINs. Wait at least 15 minutes, or set a new PIN in My account.');
   throw new AppError(422, 'WRONG_PIN', 'That PIN is not correct.');
 }

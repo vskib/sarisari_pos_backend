@@ -6,7 +6,7 @@ import { SALE_COST } from '../saleCost.js';
 import { checkOwnerPin, checkPin, hashPin } from '../pins.js';
 import { recordEvent, watchPin } from '../securityEvents.js';
 import { makeUnlock } from '../storeHours.js';
-import { validate, idParam, userCreate, userUpdate, pinBody, pinSwitchBody, backupParam, backupQuery } from '../validation.js';
+import { validate, idParam, userCreate, userUpdate, pinBody, newPinBody, pinSwitchBody, backupParam, backupQuery } from '../validation.js';
 
 
 const BACKUP_ROWS = 1000;
@@ -112,7 +112,7 @@ export function adminRoutes({ db, auth, mw, config, logger, clock }) {
     } });
   });
 
-  r.put('/me/pin', requireAuth, mw.limiters.admin, validate({ body: pinBody }), async (req, res) => {
+  r.put('/me/pin', requireAuth, mw.limiters.admin, validate({ body: newPinBody }), async (req, res) => {
     unwrap(await db.from('staff_pins').upsert({
       profile_id: req.user.id, pin_hash: await hashPin(req.valid.body.pin),
       failed_attempts: 0, locked_until: null, updated_at: new Date().toISOString(),
@@ -175,9 +175,11 @@ export function adminRoutes({ db, auth, mw, config, logger, clock }) {
       if (id === req.user.id && is_active === false) {
         throw new AppError(400, 'CANNOT_DISABLE_SELF', 'You cannot turn off your own account.');
       }
+      const target = unwrap(await db.from('profiles').select('role').eq('id', id).maybeSingle());
+      if (!target) throw new AppError(404, 'NOT_FOUND', 'Account not found.');
+      if (target.role !== 'cashier' && id !== req.user.id) throw new AppError(403, 'FORBIDDEN', 'You cannot change another owner’s account.');
       if (password !== undefined || email !== undefined) {
-        const target = unwrap(await db.from('profiles').select('role').eq('id', id).maybeSingle());
-        if (target?.role !== 'cashier') throw new AppError(400, 'NOT_A_CASHIER', 'Only a cashier’s email and password can be changed here.');
+        if (target.role !== 'cashier') throw new AppError(400, 'NOT_A_CASHIER', 'Only a cashier’s email and password can be changed here.');
         if (email !== undefined) await auth.setEmail(id, email);
         if (password !== undefined) await auth.setPassword(id, password);
         if (full_name === undefined && is_active === undefined) return res.status(204).send();

@@ -247,7 +247,8 @@ export function salesRoutes({ db, mw, config, logger }) {
 
   // ---- Cash drawer ----
   r.get('/cash-drawer', requireAuth, validate({ query: cashDrawerQuery }), async (req, res) => {
-    res.json({ data: await loadCashDay(db, req.valid.query.date) });
+    // The drawer is the whole store's money: a cashier only gets today's, whatever day was asked for.
+    res.json({ data: await loadCashDay(db, req.user.role === 'owner' ? req.valid.query.date : manilaToday()) });
   });
 
   r.put('/cash-drawer', requireAuth, validate({ query: cashDrawerQuery, body: cashDrawerUpdate }), async (req, res) => {

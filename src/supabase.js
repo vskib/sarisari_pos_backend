@@ -70,5 +70,16 @@ export function createSupabaseDeps(config) {
       return data?.user?.email ?? null;
     },
   };
-  return { db: admin, auth };
+  const photos = {
+    /** The uploaded file, or null when it is not there. */
+    async read(path) {
+      const { data, error } = await admin.storage.from('product-images').download(path);
+      if (!error) return new Uint8Array(await data.arrayBuffer());
+      if ([400, 404].includes(Number(error.status))) return null;
+      const e = new AppError(503, 'PHOTO_UNAVAILABLE', 'The photo could not be checked right now. Try again, or save the product without a photo.');
+      e.cause = error;
+      throw e;
+    },
+  };
+  return { db: admin, auth, photos };
 }

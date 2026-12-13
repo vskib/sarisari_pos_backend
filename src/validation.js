@@ -43,6 +43,8 @@ const validSaleMode = ({ sale_mode, price_centavos, pack_size, pack_price_centav
   return pack_size == null && pack_price_centavos == null;
 };
 const pin = z.string().regex(/^\d{4,6}$/, 'Use 4 to 6 numbers.');
+// Five tries are allowed before a lock, so a new PIN must not be one of the first that anyone would try.
+const easyPin = (value) => /^(\d)\1+$/.test(value) || '01234567890'.includes(value) || '09876543210'.includes(value);
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a date.').refine((s) => {
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
@@ -217,4 +219,5 @@ export const backupQuery = z.object({ after: z.union([id, ymd]).optional() });
 // Left out: started just now. A cashier who started without internet sends the time later.
 export const shiftStart = z.strictObject({ started_at: z.iso.datetime().optional() });
 export const pinBody = z.strictObject({ pin });
+export const newPinBody = z.strictObject({ pin: pin.refine((value) => !easyPin(value), 'That PIN is too easy to guess, like 1234 or 0000. Choose another one.') });
 export const pinSwitchBody = z.strictObject({ profile_id: id, pin });

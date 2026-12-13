@@ -5,10 +5,10 @@ import { createMailer } from './mailer.js';
 import { createApp } from './app.js';
 
 const config = loadConfig();
-const { db, auth } = createSupabaseDeps(config);
+const { db, auth, photos } = createSupabaseDeps(config);
 const mailer = createMailer(config);
 if (!mailer) console.warn('SMTP_HOST is not set: owners will not be emailed when a cashier starts selling.');
-const app = createApp({ config, db, auth, mailer });
+const app = createApp({ config, db, auth, photos, mailer });
 
 const server = app.listen(config.port, () => {
   console.log(`API listening on port ${config.port} (${config.env}); allowed origins: ${config.corsOrigins.join(', ')}`);

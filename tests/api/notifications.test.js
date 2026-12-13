@@ -85,6 +85,22 @@ describe('notifications for the owner', () => {
     assert.equal(JSON.stringify(rows).includes('1111'), false, 'the PIN is never saved');
   });
 
+  it('tells about an offline sale below the list price, and one over the Utang limit', async () => {
+    const p = await mkProduct(svc, owner, { price: 1000, stock: 50 });
+    const customer = ok(await a.as(owner).post('/api/customers').send({ name: 'Suki ' + uuid().slice(0, 6), credit_limit_centavos: 1500 }), 201).id;
+    const offline = async (unit_price_centavos, qty, extra = {}, user = cashier) => ok(await a.as(user).post('/api/checkout/offline').send({
+      idempotency_key: uuid(), sold_at: new Date().toISOString(), items: [{ product_id: p, name: 'x', unit_price_centavos, qty, units_per_sale: 1 }],
+      cash_received_centavos: unit_price_centavos * qty, payment_method: 'cash', customer_id: null, ...extra }), 201).sale_id;
+    const utang = { payment_method: 'utang', customer_id: customer };
+    const right = await offline(1000, 1);
+    const cheap = await offline(1, 5);
+    const within = await offline(1000, 1, utang);
+    const over = await offline(1000, 1, utang);
+    const mine = await offline(1, 1, {}, owner);
+    const ids = async (type) => (await bell(type)).map((row) => row.sale_id).filter((id) => [right, cheap, within, over, mine].includes(id));
+    assert.deepEqual([await ids('offline_price'), await ids('offline_limit')], [[cheap], [over]]);
+  });
+
   it('deletes PIN events after 30 days', async () => {
     const add = (days) => infra.sup.query(`insert into public.security_events (type, purpose, profile_id, created_at) values ('wrong_pin', 'void', $1, now() - make_interval(days => $2))`, [cashier, days]);
     await add(31); await add(29);

@@ -33,14 +33,19 @@ export function notificationRoutes({ db, mw, clock, logger }) {
   }
 
   async function pinEvents(since) {
-    const { data, error } = await db.from('security_events').select('id, type, purpose, created_at, profile_id, by:profiles(full_name)')
+    const { data, error } = await db.from('security_events').select('id, type, purpose, created_at, profile_id, sale_id, by:profiles(full_name), sale:sales(total_centavos)')
       .gte('created_at', since).order('created_at', { ascending: false }).limit(1000);
-    // The rest of the bell still works when migration 017 was not run yet.
+    // The rest of the bell still works when migration 017 or 021 was not run yet.
     if (error) { logger.error('[notifications] security events', error.message); return []; }
     const cleaned = await deleteOldEvents(db);
     if (cleaned.error) logger.error('[notifications] cleanup', cleaned.error.message);
     const opened = data.filter((row) => row.type === 'after_hours_opened')
       .map((row) => ({ id: `opened:${row.id}`, type: 'after_hours_opened', at: row.created_at, name: row.by.full_name }));
+    const offline = data.filter((row) => row.type === 'offline_sale_check')
+      .map((row) => ({
+        id: `offline:${row.id}`, type: row.purpose, at: row.created_at, name: row.by.full_name,
+        sale_id: row.sale_id, total_centavos: Number(row.sale.total_centavos),
+      }));
     const tries = new Map();   // one line for each account, day and purpose; the newest try gives the time
     for (const row of data.filter((item) => item.type === 'wrong_pin')) {
       const key = `${row.profile_id}:${manilaDate(row.created_at)}:${row.purpose}`;
@@ -48,7 +53,7 @@ export function notificationRoutes({ db, mw, clock, logger }) {
       group.count += 1;
       tries.set(key, group);
     }
-    return [...opened, ...[...tries.values()].filter((group) => group.count >= WRONG_PINS)];
+    return [...opened, ...offline, ...[...tries.values()].filter((group) => group.count >= WRONG_PINS)];
   }
 
   async function cashMovedSince(at) {

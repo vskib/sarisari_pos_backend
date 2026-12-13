@@ -116,9 +116,9 @@ describe('voiding a sale', () => {
     const other = await seedUser(infra.sup, 'cashier');
     fails(await voidSale(sale.sale_id, {}, cashier), 422, 'OWNER_PIN_REQUIRED');
     fails(await voidSale(sale.sale_id, { owner_pin: '1234' }, cashier), 422, 'OWNER_PIN_NOT_SET');
-    ok(await a.as(cashier).put('/api/me/pin').send({ pin: '9999' }), 204);
+    ok(await a.as(cashier).put('/api/me/pin').send({ pin: '9753' }), 204);
     ok(await a.as(owner).put('/api/me/pin').send({ pin: '2468' }), 204);
-    fails(await voidSale(sale.sale_id, { owner_pin: '9999' }, cashier), 422, 'WRONG_PIN');   // their own PIN does not count
+    fails(await voidSale(sale.sale_id, { owner_pin: '9753' }, cashier), 422, 'WRONG_PIN');   // their own PIN does not count
     fails(await voidSale(sale.sale_id, { owner_pin: '2468' }, other), 404, 'NOT_FOUND');
     const done = ok(await voidSale(sale.sale_id, { owner_pin: '2468' }, cashier));
     assert.deepEqual([done.voided_by, done.approved_by], [cashier, owner]);
@@ -231,6 +231,21 @@ describe('staff PINs', () => {
     assert.equal(tokens.length, 0);
     await infra.sup.query(`update public.staff_pins set locked_until = now() - interval '1 second' where profile_id = $1`, [ana]);
     ok(await change(ana, '1357'));
+  });
+
+  it('locks longer each time, and starts over after the right PIN', async () => {
+    const ana = await setup();
+    const lock = async () => {
+      for (let i = 0; i < 5; i += 1) fails(await change(ana, '8642'), 422, 'WRONG_PIN');
+      const { rows } = await infra.sup.query('select extract(epoch from locked_until - now()) / 3600 as hours from public.staff_pins where profile_id = $1', [ana]);
+      await infra.sup.query(`update public.staff_pins set locked_until = now() - interval '1 second' where profile_id = $1`, [ana]);
+      return Math.round(Number(rows[0].hours) * 4) / 4;
+    };
+    const hours = [];
+    for (let i = 0; i < 5; i += 1) hours.push(await lock());
+    assert.deepEqual(hours, [0.25, 1, 4, 24, 24]);
+    ok(await change(ana, '1357'));
+    assert.equal(await lock(), 0.25);
   });
 
   it('never shows PIN hashes or void records to browser sessions', async () => {
