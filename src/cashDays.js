@@ -9,7 +9,7 @@ export const manilaDate = (iso) => dayFormat.format(new Date(iso));
 export const manilaToday = () => dayFormat.format(new Date());
 
 const emptyDay = (date) => ({
-  date, opening_cash_centavos: 0, counted_cash_centavos: null,
+  date, opening_recorded: false, opening_cash_centavos: 0, counted_cash_centavos: null,
   cash_sales_centavos: 0, ewallet_sales_centavos: 0, utang_charged_centavos: 0,
   hulog_cash_centavos: 0, hulog_ewallet_centavos: 0, cash_refunds_centavos: 0,
   cash_expenses_centavos: 0, cash_taken_centavos: 0, cash_added_centavos: 0,
@@ -45,6 +45,8 @@ export async function loadCashDays(db, from, to) {
   for (const drawer of drawers) {
     const day = dayOf(drawer.business_date);
     day.opening_cash_centavos = Number(drawer.opening_cash_centavos);
+    // A row can also exist because only the closing count was saved. An opening of 0 is recorded too.
+    day.opening_recorded = day.opening_cash_centavos > 0 || drawer.counted_cash_centavos == null;
     day.counted_cash_centavos = drawer.counted_cash_centavos == null ? null : Number(drawer.counted_cash_centavos);
   }
   for (const sale of sales) {

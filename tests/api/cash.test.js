@@ -163,6 +163,17 @@ describe('long lists', () => {
     assert.deepEqual([paid.customer.outstanding_centavos, paid.sales.filter((s) => s.payments.length === 1).length], [0, 260]);
     ok(await a.as(owner).get('/api/dashboard'));
   });
+
+  it('tells whether the opening cash was recorded, also when it is 0 or only the count was saved', async () => {
+    const put = async (date, body) => ok(await a.as(owner).put(`/api/cash-drawer?date=${date}`).send(body));
+    assert.equal((await drawer('2020-02-01')).opening_recorded, false);
+    await put('2020-02-01', { opening_cash_centavos: 0 });
+    assert.equal((await drawer('2020-02-01')).opening_recorded, true);
+    await put('2020-02-02', { counted_cash_centavos: 500 });
+    assert.equal((await drawer('2020-02-02')).opening_recorded, false);
+    await put('2020-02-02', { opening_cash_centavos: 500 });
+    assert.equal((await drawer('2020-02-02')).opening_recorded, true);
+  });
 });
 
 describe('backup', () => {
