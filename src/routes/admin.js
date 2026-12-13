@@ -13,7 +13,7 @@ const BACKUP_ROWS = 1000;
 export const BACKUP_TABLES = {   // name: [unique column used to continue, columns]
   products: ['id', '*'], product_costs: ['product_id', '*'], product_categories: ['id', '*'],
   sales: ['id', '*'], sale_items: ['id', '*'], sale_item_costs: ['sale_item_id', '*'], sale_voids: ['sale_id', '*'],
-  customers: ['id', '*'], credit_ledger: ['id', '*'], inventory_movements: ['id', '*'],
+  customers: ['id', '*'], credit_ledger: ['id', '*'], customer_old_balances: ['id', '*'], inventory_movements: ['id', '*'],
   business_expenses: ['id', '*'], cash_drawers: ['business_date', '*'], cash_movements: ['id', '*'],
   profiles: ['id', 'id, full_name, role, is_active, created_at'],
 };
@@ -24,7 +24,10 @@ export function adminRoutes({ db, auth, mw, config, logger, clock }) {
 
   r.get('/me', requireSignIn, (req, res) => {
     const { id, full_name, role } = req.user;
-    res.json({ data: { id, full_name, role, store_name: config.storeName, cashier_hours: config.cashierHours }, now: new Date(clock()).toISOString() });
+    res.json({ data: {
+      id, full_name, role, store_name: config.storeName, cashier_hours: config.cashierHours,
+      cashier_utang_limit_centavos: config.cashierUtangLimitCentavos,
+    }, now: new Date(clock()).toISOString() });
   });
 
   r.get('/dashboard', requireAuth, requireOwner, async (req, res) => {

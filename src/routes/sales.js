@@ -8,7 +8,7 @@ import { watchPin } from '../securityEvents.js';
 import { SALE_COST } from '../saleCost.js';
 import {
   validate, idParam, keyParam, checkoutBody, salesQuery, rangeQuery, periodSalesQuery, expenseCreate,
-  customerCreate, customerUpdate, creditPayment, cashDrawerQuery, cashDrawerUpdate, cashMovementCreate, offlineSaleBody, voidBody,
+  customerCreate, customerUpdate, creditPayment, offlinePayment, oldBalanceCreate, oldBalanceParam, cashDrawerQuery, cashDrawerUpdate, cashMovementCreate, offlineSaleBody, voidBody,
 } from '../validation.js';
 
 const SALE_COLS = 'id, txn_no, created_at, total_centavos, cash_received_centavos, change_centavos, payment_method, customer_id, sold_offline, cashier:profiles(full_name), customer:customers(name), void:sale_voids(reason, refund_method, refund_centavos, restocked, voided_at)';
@@ -66,20 +66,23 @@ export function salesRoutes({ db, mw, config, logger }) {
       .select('id, name, nickname_address, credit_limit_centavos, created_at')
       .eq('is_active', true)
       .order('name').order('id'));
-    const balances = await fetchAll(() => db.rpc('customer_credit_balances').order('customer_id'));
-    const balanceByCustomer = new Map(balances.map((row) => [row.customer_id, Number(row.outstanding_centavos)]));
+    const credit = await fetchAll(() => db.rpc('customer_credit_summary').order('customer_id'));
+    const creditByCustomer = new Map(credit.map((row) => [row.customer_id, row]));
     res.json({ data: customers.map((customer) => ({
-      ...customer, outstanding_centavos: balanceByCustomer.get(customer.id) ?? 0,
+      ...customer,
+      outstanding_centavos: Number(creditByCustomer.get(customer.id)?.outstanding_centavos ?? 0),
+      oldest_unpaid_on: creditByCustomer.get(customer.id)?.oldest_unpaid_on ?? null,
     })) });
   });
 
   r.post('/customers', requireAuth, validate({ body: customerCreate }), async (req, res) => {
     const b = req.valid.body;
+    // A cashier cannot choose the limit, or adding a new customer would get around the one the owner set.
+    const credit_limit_centavos = req.user.role === 'owner' ? b.credit_limit_centavos : config.cashierUtangLimitCentavos;
     const rows = unwrap(await db.from('customers').insert({
-      name: b.name, nickname_address: b.nickname_address,
-      credit_limit_centavos: b.credit_limit_centavos,
+      name: b.name, nickname_address: b.nickname_address, credit_limit_centavos,
     }).select('id, name, nickname_address, credit_limit_centavos, created_at'));
-    res.status(201).json({ data: { ...rows[0], outstanding_centavos: 0 } });
+    res.status(201).json({ data: { ...rows[0], outstanding_centavos: 0, oldest_unpaid_on: null } });
   });
 
   r.delete('/customers/:id', requireAuth, validate({ params: idParam }), async (req, res) => {
@@ -100,6 +103,37 @@ export function salesRoutes({ db, mw, config, logger }) {
       if (!data) throw new AppError(404, 'NOT_FOUND', 'Customer not found.');
       res.json({ data });
     });
+
+  /** What a customer owed before the app, in the same shape as a sale so both fit in one list. Cancelled ones are left out. */
+  async function oldBalances(customerId) {
+    const rows = unwrap(await db.from('customer_old_balances')
+      .select('id, amount_centavos, owed_since, cashier:profiles(full_name), entries:credit_ledger(id, entry_type, payment_method, amount_centavos, created_at, cashier:profiles(full_name))')
+      .eq('customer_id', customerId));
+    return rows.map((row) => {
+      const total = (type) => row.entries.filter((entry) => entry.entry_type === type)
+        .reduce((sum, entry) => sum + Number(entry.amount_centavos), 0);
+      const total_centavos = Number(row.amount_centavos) - total('void');
+      return {
+        id: row.id, kind: 'old_balance', txn_no: 'Old balance', created_at: dayStart(row.owed_since), owed_since: row.owed_since,
+        total_centavos, paid_centavos: total('payment'), balance_centavos: total_centavos - total('payment'), cashier: row.cashier, items: [],
+        payments: row.entries.filter((entry) => entry.entry_type === 'payment').sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+      };
+    }).filter((row) => row.total_centavos > 0);
+  }
+
+  // Owner only: this adds to what someone owes without a sale behind it.
+  r.post('/customers/:id/old-balances', requireAuth, requireOwner, validate({ params: idParam, body: oldBalanceCreate }), async (req, res) => {
+    const b = req.valid.body;
+    const data = unwrap(await db.rpc('add_old_balance', {
+      p_actor: req.user.id, p_customer_id: req.valid.params.id, p_id: b.id, p_amount_centavos: b.amount_centavos, p_owed_since: b.owed_since,
+    }));
+    res.status(data.replayed ? 200 : 201).json({ data });
+  });
+
+  r.delete('/customers/:id/old-balances/:balanceId', requireAuth, requireOwner, validate({ params: oldBalanceParam }), async (req, res) => {
+    const { id, balanceId } = req.valid.params;
+    res.json({ data: unwrap(await db.rpc('cancel_old_balance', { p_actor: req.user.id, p_customer_id: id, p_id: balanceId })) });
+  });
 
   r.get('/customers/:id/credit', requireAuth, validate({ params: idParam }), async (req, res) => {
     const customer = unwrap(await db.from('customers')
@@ -132,6 +166,8 @@ export function salesRoutes({ db, mw, config, logger }) {
         payments: entries.filter((entry) => entry.entry_type === 'payment'),
       };
     });
+    history.push(...await oldBalances(customer.id));
+    history.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     res.json({ data: {
       customer: { ...customer, outstanding_centavos: history.reduce((sum, sale) => sum + sale.balance_centavos, 0) },
       sales: history,
@@ -157,6 +193,17 @@ export function salesRoutes({ db, mw, config, logger }) {
       res.status(201).json({ data: unwrap({ data, error }) });
     });
 
+  // Received without internet, sent when the connection is back. Safe to send again with the same key.
+  // Also while the store is closed: the money was already received.
+  r.post('/customers/:id/payments/offline', requireSignIn, validate({ params: idParam, body: offlinePayment }), async (req, res) => {
+    const b = req.valid.body;
+    const data = unwrap(await db.rpc('record_customer_payment', {
+      p_cashier_id: req.user.id, p_customer_id: req.valid.params.id, p_amount_centavos: b.amount_centavos,
+      p_payment_method: b.payment_method, p_idempotency_key: b.idempotency_key, p_paid_at: b.paid_at,
+    }));
+    res.status(data.replayed ? 200 : 201).json({ data });
+  });
+
   // "Did my checkout commit?" Only committed sales are visible. committed:false means nothing is saved so far;
   // if the original request is still running, re-sending the SAME key waits for it and returns that sale.
   r.get('/checkout/:key', requireAuth, validate({ params: keyParam }), async (req, res) => {
@@ -170,7 +217,7 @@ export function salesRoutes({ db, mw, config, logger }) {
     const { from, to } = req.valid.query;
     if (to < from) throw new AppError(400, 'INVALID_DATE_RANGE', 'The end date is before the start date.');
     const rows = unwrap(await db.from('business_expenses')
-      .select('id, expense_date, description, amount_centavos, created_at')
+      .select('id, expense_date, description, amount_centavos, payment_method, created_at')
       .eq('owner_id', req.user.id)
       .gte('expense_date', from).lte('expense_date', to)
       .order('expense_date', { ascending: false }).order('created_at', { ascending: false }));
@@ -184,7 +231,8 @@ export function salesRoutes({ db, mw, config, logger }) {
       expense_date: b.expense_date,
       description: b.description,
       amount_centavos: b.amount_centavos,
-    }).select('id, expense_date, description, amount_centavos, created_at'));
+      payment_method: b.payment_method,
+    }).select('id, expense_date, description, amount_centavos, payment_method, created_at'));
     res.status(201).json({ data: rows[0] });
   });
 

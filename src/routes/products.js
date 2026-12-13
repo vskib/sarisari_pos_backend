@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { AppError, unwrap } from '../errors.js';
-import { fetchAll } from '../bulk.js';
+import { fetchAll, fetchByIds } from '../bulk.js';
+import { suggestOrder } from '../shoppingList.js';
 import { paged } from '../paging.js';
 import { sameNameMessage, sameProduct } from '../productNames.js';
 import {
@@ -9,6 +10,7 @@ import {
 
 const manilaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
 const EXPIRY_WARNING_DAYS = 30;
+const SALES_DAYS = 30;   // how far back the shopping list looks
 const PRODUCT_COLS = 'id, name, barcode, category, image_path, price_centavos, sale_mode, pack_size, pack_price_centavos, stock_qty, low_stock_threshold, expiry_date, is_active, created_at, updated_at';
 
 /** Keep only characters that are safe inside a PostgREST filter value (no commas, parens, quotes, wildcards). */
@@ -177,8 +179,11 @@ export function productRoutes({ db, mw }) {
   r.post('/products/:id/stock-adjustments', requireAuth, requireOwner,
     validate({ params: idParam, body: stockAdjustment }), async (req, res) => {
       const b = req.valid.body;
-      const out = unwrap(await db.rpc('adjust_stock', {
-        p_actor: req.user.id, p_product_id: req.valid.params.id, p_delta: b.delta, p_reason: b.reason, p_note: b.note ?? null }));
+      const out = unwrap(b.total_cost_centavos === undefined
+        ? await db.rpc('adjust_stock', {
+          p_actor: req.user.id, p_product_id: req.valid.params.id, p_delta: b.delta, p_reason: b.reason, p_note: b.note ?? null })
+        : await db.rpc('receive_delivery', {   // also sets the cost of one piece
+          p_actor: req.user.id, p_product_id: req.valid.params.id, p_qty: b.delta, p_total_cost_centavos: b.total_cost_centavos, p_note: b.note ?? null }));
       if (Object.hasOwn(b, 'expiry_date')) {
         unwrap(await db.from('products').update({ expiry_date: b.expiry_date }).eq('id', req.valid.params.id));
       }
@@ -189,7 +194,7 @@ export function productRoutes({ db, mw }) {
     const { page, pageSize, productId } = req.valid.query;
     const build = () => {
       let q = db.from('inventory_movements').select(
-        'id, delta, qty_after, reason, note, sale_id, created_at, product:products(id, name), user:profiles(full_name)',
+        'id, delta, qty_after, reason, note, total_cost_centavos, sale_id, created_at, product:products(id, name), user:profiles(full_name)',
         { count: 'exact' });
       if (productId) q = q.eq('product_id', productId);
       return q.order('created_at', { ascending: false }).order('id');
@@ -212,6 +217,32 @@ export function productRoutes({ db, mw }) {
       .order('stock_qty').order('name').limit(200);
     unwrap({ error });
     res.json({ data, total: count ?? 0 });
+  });
+
+  // Low stock, with how many to buy based on what was sold lately.
+  r.get('/inventory/shopping-list', requireAuth, requireOwner, async (req, res) => {
+    const low = await fetchAll(() => db.from('low_stock_products').select('id').order('id'));
+    const ids = low.map((row) => row.id);
+    const products = await fetchByIds(ids, (some) => db.from('products')
+      .select('id, name, category, pack_size, stock_qty, low_stock_threshold, created_at').in('id', some).order('id'));
+    const costs = new Map((await fetchByIds(ids, (some) => db.from('product_costs')
+      .select('product_id, cost_centavos').in('product_id', some).order('product_id'))).map((row) => [row.product_id, row.cost_centavos]));
+    const now = Date.now();
+    const since = new Date(now - SALES_DAYS * 86_400_000).toISOString();
+    // A void that went back on the shelf cancels its sale here.
+    const moves = await fetchByIds(ids, (some) => db.from('inventory_movements').select('product_id, delta')
+      .in('product_id', some).in('reason', ['sale', 'void']).gte('created_at', since).order('id'));
+    const sold = new Map();
+    for (const move of moves) sold.set(move.product_id, (sold.get(move.product_id) ?? 0) - Number(move.delta));
+    const data = products.map((product) => {
+      const sold_qty = Math.max(0, sold.get(product.id) ?? 0);
+      const daysOnSale = Math.min(SALES_DAYS, (now - Date.parse(product.created_at)) / 86_400_000);
+      return {
+        id: product.id, name: product.name, category: product.category, pack_size: product.pack_size, stock_qty: product.stock_qty,
+        cost_centavos: costs.get(product.id) || null, sold_qty, suggested_qty: suggestOrder(product, sold_qty, daysOnSale),
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+    res.json({ data });
   });
 
   return r;

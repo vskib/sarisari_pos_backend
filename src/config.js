@@ -10,6 +10,8 @@ const schema = z.object({
   STORE_NAME: z.string().trim().min(1).max(80).default('Aking Tindahan'),
   // When cashier accounts work, in hours of the Philippine day: 5-24 is 5:00 AM to midnight, 0-24 is always.
   CASHIER_HOURS: z.string().trim().regex(/^\d{1,2}-\d{1,2}$/, 'must look like 5-24').default('5-24'),
+  // Utang limit, in pesos, of every customer a cashier adds. Only the owner can change it later. 0 means no Utang until then.
+  CASHIER_UTANG_LIMIT: z.coerce.number().int().min(0).max(1_000_000).default(500),
   // Optional: emails the owner when a cashier starts selling.
   SMTP_HOST: z.string().trim().default(''),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
@@ -46,6 +48,7 @@ export function loadConfig(env = process.env) {
     trustProxy: e.TRUST_PROXY,
     storeName: e.STORE_NAME,
     cashierHours: { open, close },
+    cashierUtangLimitCentavos: e.CASHIER_UTANG_LIMIT * 100,
     smtp: e.SMTP_HOST ? { host: e.SMTP_HOST, port: e.SMTP_PORT, user: e.SMTP_USER, pass: e.SMTP_PASS, from: e.MAIL_FROM } : null,
     rateLimits: {
       general:    { windowMs: 60_000,      limit: 300 },  // per IP

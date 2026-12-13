@@ -30,6 +30,7 @@ export async function loadCashDays(db, from, to) {
     fetchAll(() => db.from('credit_ledger').select('created_at, payment_method, amount_centavos')
       .eq('entry_type', 'payment').gte('created_at', start).lt('created_at', end).order('id')),
     fetchAll(() => db.from('business_expenses').select('expense_date, amount_centavos')
+      .eq('payment_method', 'cash')   // paid by GCash / Maya: it never was in the drawer
       .gte('expense_date', from).lte('expense_date', to).order('id')),
     fetchAll(() => db.from('sale_voids').select('voided_at, refund_method, refund_centavos')
       .gte('voided_at', start).lt('voided_at', end).order('sale_id')),

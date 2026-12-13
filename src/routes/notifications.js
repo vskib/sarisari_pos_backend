@@ -58,7 +58,7 @@ export function notificationRoutes({ db, mw, clock, logger }) {
       some('credit_ledger').eq('entry_type', 'payment').eq('payment_method', 'cash').gt('created_at', at),
       some('sale_voids').eq('refund_method', 'cash').gt('voided_at', at),
       some('cash_movements').gt('created_at', at),
-      some('business_expenses').gt('created_at', at),
+      some('business_expenses').eq('payment_method', 'cash').gt('created_at', at),
     ]);
     return answers.some((answer) => { unwrap(answer); return answer.count > 0; });
   }

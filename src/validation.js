@@ -123,6 +123,10 @@ export const stockAdjustment = z.strictObject({
   reason: z.enum(['new_delivery', 'damaged', 'expired', 'stock_count_correction', 'other']),
   note: z.string().trim().max(500).optional(),
   expiry_date: ymd.nullable().optional(),   // earliest expiry on the shelf after this change; null clears it
+  total_cost_centavos: centavos.optional(),   // paid for the whole delivery; sets the cost of one piece
+}).refine((value) => value.total_cost_centavos === undefined || (value.reason === 'new_delivery' && value.delta > 0), {
+  path: ['total_cost_centavos'],
+  message: 'Only a new delivery has a total paid.',
 });
 
 export const categoryBody = z.strictObject({
@@ -133,6 +137,7 @@ export const expenseCreate = z.strictObject({
   expense_date: ymd,
   description: name,
   amount_centavos: centavos,
+  payment_method: z.enum(['cash', 'ewallet']).default('cash'),   // only cash leaves the drawer
 });
 
 // Strict on purpose: prices or totals sent by the browser are rejected, not silently ignored.
@@ -183,6 +188,16 @@ export const creditPayment = z.strictObject({
   idempotency_key: id,
 });
 
+// Received without internet and sent later. It always goes to the oldest Utang first.
+export const offlinePayment = z.strictObject({
+  amount_centavos: int(1, 100_000_000),
+  payment_method: z.enum(['cash', 'ewallet']),
+  idempotency_key: id,
+  paid_at: z.iso.datetime(),
+});
+export const oldBalanceCreate = z.strictObject({ id, amount_centavos: centavos, owed_since: ymd });
+export const oldBalanceParam = z.object({ id, balanceId: id });
+
 export const userCreate = z.strictObject({
   email: z.email().max(254),
   password: z.string().min(10, 'At least 10 characters').max(72),
@@ -196,7 +211,7 @@ export const userUpdate = z.strictObject({
 }).refine((v) => Object.keys(v).length > 0, 'Nothing to update');
 export const backupParam = z.object({ table: z.enum([
   'products', 'product_costs', 'product_categories', 'sales', 'sale_items', 'sale_item_costs', 'sale_voids', 'customers',
-  'credit_ledger', 'inventory_movements', 'business_expenses', 'cash_drawers', 'cash_movements', 'profiles',
+  'credit_ledger', 'customer_old_balances', 'inventory_movements', 'business_expenses', 'cash_drawers', 'cash_movements', 'profiles',
 ]) });
 export const backupQuery = z.object({ after: z.union([id, ymd]).optional() });
 // Left out: started just now. A cashier who started without internet sends the time later.
