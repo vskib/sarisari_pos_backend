@@ -125,7 +125,7 @@ export const stockAdjustment = z.strictObject({
   expiry_date: ymd.nullable().optional(),   // earliest expiry on the shelf after this change; null clears it
 });
 
-export const categoryCreate = z.strictObject({
+export const categoryBody = z.strictObject({
   name: z.string().trim().min(1, 'Required').max(50, 'Category is too long (50 characters max).'),
 });
 

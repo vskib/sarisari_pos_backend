@@ -4,7 +4,7 @@ import { fetchAll } from '../bulk.js';
 import { paged } from '../paging.js';
 import { sameNameMessage, sameProduct } from '../productNames.js';
 import {
-  validate, idParam, productListQuery, barcodeLookupQuery, nameLookupQuery, movementsQuery, productCreate, productUpdate, stockAdjustment, categoryCreate,
+  validate, idParam, productListQuery, barcodeLookupQuery, nameLookupQuery, movementsQuery, productCreate, productUpdate, stockAdjustment, categoryBody,
 } from '../validation.js';
 
 const manilaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
@@ -43,13 +43,22 @@ export function productRoutes({ db, mw }) {
   });
 
   r.post('/product-categories', requireAuth, requireOwner,
-    validate({ body: categoryCreate }), async (req, res) => {
+    validate({ body: categoryBody }), async (req, res) => {
       const name = req.valid.body.name;
       const existing = unwrap(await db.from('product_categories').select('id')
         .ilike('name', name).maybeSingle());
       if (existing) throw new AppError(409, 'DUPLICATE_CATEGORY', 'A category with this name already exists.');
       const row = unwrap(await db.from('product_categories').insert({ name }).select('id, name').single());
       res.status(201).json({ data: row });
+    });
+
+  // Products keep the category by name, so the database changes both in one step.
+  r.put('/product-categories/:id', requireAuth, requireOwner,
+    validate({ params: idParam, body: categoryBody }), async (req, res) => {
+      const row = unwrap(await db.rpc('rename_product_category', {
+        p_actor: req.user.id, p_category_id: req.valid.params.id, p_name: req.valid.body.name,
+      }));
+      res.json({ data: row });
     });
 
   r.delete('/product-categories/:id', requireAuth, requireOwner,

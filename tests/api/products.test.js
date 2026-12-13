@@ -271,3 +271,27 @@ describe('products with the same name', () => {
     assert.equal((await a.as(cashier).get('/api/products/by-name?name=x')).status, 403);
   });
 });
+
+describe('renaming a category', () => {
+  const add = async (name) => (await a.as(owner).post('/api/product-categories').send({ name })).body.data;
+  const rename = (id, name, who = owner) => a.as(who).put(`/api/product-categories/${id}`).send({ name });
+
+  it('renames the category and moves its products with it', async () => {
+    const category = await add(`${tag} Snaks`);
+    const p = (await create({ name: `${tag} Chips`, category: `${tag} Snaks` })).body.data;
+    const r = await rename(category.id, ` ${tag} Snacks `);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.data, { id: category.id, name: `${tag} Snacks` });
+    assert.equal((await a.as(owner).get(`/api/products/${p.id}`)).body.data.category, `${tag} Snacks`);
+    assert.equal((await rename(category.id, `${tag} SNACKS`)).status, 200);   // only the capital letters
+  });
+
+  it('refuses a name already used, a blank name, a missing category, and cashiers', async () => {
+    const one = await add(`${tag} One`); await add(`${tag} Two`);
+    const same = await rename(one.id, `${tag} two`);
+    assert.deepEqual([same.status, same.body.error.code], [409, 'DUPLICATE_CATEGORY']);
+    assert.equal((await rename(one.id, '  ')).status, 400);
+    assert.equal((await rename(uuid(), `${tag} Three`)).status, 404);
+    assert.equal((await rename(one.id, `${tag} Three`, cashier)).status, 403);
+  });
+});
